@@ -1,5 +1,112 @@
 namespace langtag_cli
 
-pub fn main() -> u8 needs { std.sys.Stdio } {
-    0
+/// Exit status for success.
+pub const EXIT_OK: u8 = 0
+/// Exit status for a malformed or invalid tag, or a tag with no result.
+pub const EXIT_BAD_TAG: u8 = 1
+/// Exit status for a usage error: unknown command or flag, missing or extra tag.
+pub const EXIT_USAGE: u8 = 2
+
+pub const USAGE: str = """
+    langtag - parse and canonicalize BCP 47 language tags
+
+    Usage:
+      langtag parse TAG [--json]      split TAG into its subtags
+      langtag canonical TAG [--json]  canonical form, with IANA registry mappings applied
+      langtag info TAG [--json]       canonical form, English names, likely subtags, registry checks
+      langtag validate TAG [--json]   exit 0 when TAG is valid under the IANA registry, else 1
+      langtag maximize TAG [--json]   add likely subtags (CLDR), such as zh-TW -> zh-Hant-TW
+      langtag minimize TAG [--json]   remove likely subtags (CLDR), such as zh-Hant-TW -> zh-TW
+      langtag version [--json]        library and data versions
+      langtag --help                  this help
+
+    Options:
+      --json      print one JSON object on stdout (errors too)
+      -h, --help  print this help
+
+    Exit status: 0 success, 1 malformed or invalid tag (or no result), 2 usage error.
+
+    """
+
+/// What the command line asked for.
+priv struct Request {
+    command: str = ""
+    tag: str = ""
+    json: bool = false
+    help: bool = false
+    /// A usage error message, or "" when the arguments are fine.
+    problem: str = ""
+}
+
+priv fn parse_args(args: Vec<str>) -> Request {
+    let r = Request {}
+    let operands: Vec<str> = []
+    for a in args {
+        if a == "--json" {
+            r.json = true
+        } else if a == "--help" || a == "-h" {
+            r.help = true
+        } else if a.starts_with("--") {
+            if r.problem.is_empty() { r.problem = "unknown option '$a'" }
+        } else {
+            operands.push(a.clone())
+        }
+    }
+    if operands.is_empty() {
+        return r
+    }
+    r.command = operands[0].clone()
+    let wants_tag = r.command != "version" && r.command != "help"
+    if wants_tag && operands.len() == 1 && !r.help && r.problem.is_empty() {
+        r.problem = "'${r.command}' needs a TAG"
+    }
+    if operands.len() > 2 || (!wants_tag && operands.len() > 1) {
+        if r.problem.is_empty() { r.problem = "too many arguments" }
+    }
+    if operands.len() >= 2 { r.tag = operands[1].clone() }
+    r
+}
+
+/// Runs the CLI on `args` (without the program name) and returns the exit status.
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    try {
+        dispatch(args)?
+    } catch {
+        std.sys.IoError { .. } => EXIT_BAD_TAG,
+    }
+}
+
+priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let r = parse_args(args)
+    if r.help || r.command == "help" || (r.command.is_empty() && r.problem.is_empty()) {
+        if r.command.is_empty() && !r.help {
+            // No command at all is a usage error, but still show the help.
+            std.sys.Stdio.eprintln(USAGE)
+            return EXIT_USAGE
+        }
+        out(USAGE)?
+        return EXIT_OK
+    }
+    if !r.problem.is_empty() {
+        return usage_error(r, r.problem)?
+    }
+    if r.command == "version" { return version(r)? }
+    if !(r.command == "parse" || r.command == "canonical" || r.command == "info" || r.command == "validate" || r.command == "maximize" || r.command == "minimize") {
+        return usage_error(r, "unknown command '${r.command}'")?
+    }
+    let parsed = try langtag.parse(r.tag)
+    let tag = match move parsed {
+        .Ok(t) => t,
+        .Err(e) => return bad_tag(r, e)?,
+    }
+    if r.command == "parse" { return parse_cmd(r, tag)? }
+    if r.command == "canonical" { return canonical_cmd(r, tag)? }
+    if r.command == "info" { return info_cmd(r, tag)? }
+    if r.command == "validate" { return validate_cmd(r, tag)? }
+    likely_cmd(r, tag)?
+}
+
+/// The program entry.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    run(std.os.args())
 }
