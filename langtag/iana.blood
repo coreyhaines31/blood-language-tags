@@ -1,0 +1,104 @@
+namespace langtag.iana
+
+/// One entry of the IANA Language Subtag Registry, as bundled in langtag/data/iana.blood.
+@derive(std.Eq, std.Show)
+pub struct Record {
+    /// "language", "extlang", "script", "region", "variant", "grandfathered" or "redundant".
+    pub kind: str
+    /// The subtag in canonical case, or the whole tag for grandfathered and redundant entries.
+    pub subtag: str
+    /// The registry's first Description.
+    pub description: str
+    /// The Preferred-Value, or "" when there is none.
+    pub preferred: str = ""
+    pub deprecated: bool = false
+    /// Languages only: the script that should usually be left out, such as Latn for en.
+    pub suppress_script: str = ""
+    /// Languages only: the macrolanguage this language belongs to, such as zh for cmn.
+    pub macrolanguage: str = ""
+    /// Extlangs and variants: the prefixes the subtag is registered for.
+    pub prefixes: Vec<str> = []
+    /// True for subtags in the private-use ranges qaa..qtz, Qaaa..Qabx, AA, QM..QZ, XA..XZ and ZZ.
+    pub private_use: bool = false
+}
+
+/// The registry's File-Date for the bundled data.
+pub fn file_date() -> str { langtag.data.IANA_FILE_DATE }
+
+/// Looks up a primary language subtag such as "en" or "iw" (any case).
+pub fn find_language(code: str) -> Option<Record> {
+    let c = std.text.ascii_lower_str(code)
+    if c.len() == 3 && c.byte(0) == 'q' && c.byte(1) >= 'a' && c.byte(1) <= 't' && is_lower_alpha(c) {
+        return .Some(Record { kind: "language", subtag: c, description: "Private use", private_use: true })
+    }
+    let row = langtag.data.find(langtag.data.IANA_LANGUAGES, c) ?? return .None
+    .Some(Record {
+        kind: "language",
+        subtag: c,
+        description: f(row, 1),
+        preferred: f(row, 2),
+        suppress_script: f(row, 3),
+        macrolanguage: f(row, 4),
+        deprecated: f(row, 5) == "d",
+    })
+}
+
+/// Looks up an extended language subtag such as "yue".
+pub fn find_extlang(code: str) -> Option<Record> {
+    let c = std.text.ascii_lower_str(code)
+    let row = langtag.data.find(langtag.data.IANA_EXTLANGS, c) ?? return .None
+    .Some(Record {
+        kind: "extlang",
+        subtag: c,
+        description: f(row, 1),
+        preferred: f(row, 2),
+        prefixes: [f(row, 3)],
+        deprecated: f(row, 4) == "d",
+    })
+}
+
+/// Looks up a script subtag such as "Latn" (any case).
+pub fn find_script(code: str) -> Option<Record> {
+    let c = langtag.title_case(code)
+    if c.len() == 4 && c.byte(0) == 'Q' && c.byte(1) == 'a' && is_lower_alpha(c[1..]) && (c.byte(2) == 'a' || (c.byte(2) == 'b' && c.byte(3) <= 'x')) {
+        return .Some(Record { kind: "script", subtag: c, description: "Private use", private_use: true })
+    }
+    let row = langtag.data.find(langtag.data.IANA_SCRIPTS, c) ?? return .None
+    .Some(Record { kind: "script", subtag: c, description: f(row, 1), preferred: f(row, 2), deprecated: f(row, 3) == "d" })
+}
+
+/// Looks up a region subtag such as "US" or "419" (any case).
+pub fn find_region(code: str) -> Option<Record> {
+    let c = std.text.ascii_upper_str(code)
+    if c.len() == 2 && ((c.byte(0) == 'Q' && c.byte(1) >= 'M' && c.byte(1) <= 'Z') || (c.byte(0) == 'X' && std.text.is_ascii_upper(c.byte(1)))) {
+        return .Some(Record { kind: "region", subtag: c, description: "Private use", private_use: true })
+    }
+    let row = langtag.data.find(langtag.data.IANA_REGIONS, c) ?? return .None
+    let private = c == "AA" || c == "ZZ"
+    .Some(Record { kind: "region", subtag: c, description: f(row, 1), preferred: f(row, 2), deprecated: f(row, 3) == "d", private_use: private })
+}
+
+/// Looks up a variant subtag such as "1901" or "fonipa" (any case).
+pub fn find_variant(code: str) -> Option<Record> {
+    let c = std.text.ascii_lower_str(code)
+    let row = langtag.data.find(langtag.data.IANA_VARIANTS, c) ?? return .None
+    let prefixes = f(row, 3)
+    let list = if prefixes.is_empty() { [] } else { prefixes.split(" ") }
+    .Some(Record { kind: "variant", subtag: c, description: f(row, 1), preferred: f(row, 2), prefixes: list, deprecated: f(row, 4) == "d" })
+}
+
+/// Looks up a whole grandfathered or redundant tag such as "i-klingon" or "zh-Hant" (any case).
+pub fn find_legacy(tag: str) -> Option<Record> {
+    let row = langtag.data.find(langtag.data.IANA_LEGACY, std.text.ascii_lower_str(tag)) ?? return .None
+    let kind = if f(row, 2) == "g" { "grandfathered" } else { "redundant" }
+    .Some(Record { kind, subtag: f(row, 1), description: f(row, 3), preferred: f(row, 4), deprecated: f(row, 5) == "d" })
+}
+
+priv fn f(row: str, i: u64) -> str { langtag.data.field(row, i) }
+
+priv fn is_lower_alpha(s: str) -> bool {
+    for i in 0..s.len() {
+        if !std.text.is_ascii_lower(s.byte(i)) { return false }
+    }
+    true
+}

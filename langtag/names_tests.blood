@@ -1,0 +1,54 @@
+namespace langtag
+
+test "names common languages" {
+    assert language_name("en") == .Some("English")
+    assert language_name("FR") == .Some("French")
+    assert language_name("de") == .Some("German")
+    assert language_name("es") == .Some("Spanish")
+    assert language_name("zh") == .Some("Chinese")
+    assert language_name("ja") == .Some("Japanese")
+    assert language_name("ar") == .Some("Arabic")
+    assert language_name("hi") == .Some("Hindi")
+    assert language_name("sr") == .Some("Serbian")
+    assert language_name("he") == .Some("Hebrew")
+    assert language_name("yue") == .Some("Cantonese")
+}
+
+test "falls back to the IANA description" {
+    // CLDR has no English name for aaa; the IANA registry calls it Ghotuo.
+    assert language_name("aaa") == .Some("Ghotuo")
+    assert language_name("qaa") == .Some("Private use")
+    assert language_name("zzz") == .None
+}
+
+test "names common scripts" {
+    assert script_name("Latn") == .Some("Latin")
+    assert script_name("cyrl") == .Some("Cyrillic")
+    assert script_name("Arab") == .Some("Arabic")
+    assert script_name("Hans") == .Some("Simplified")
+    assert script_name("Hant") == .Some("Traditional")
+    assert script_name("Deva") == .Some("Devanagari")
+    assert script_name("Zzzz") == .Some("Unknown Script")
+    assert script_name("Abcd") == .None
+}
+
+test "names regions and variants" {
+    assert region_name("us") == .Some("United States")
+    assert region_name("TW") == .Some("Taiwan")
+    assert region_name("RS") == .Some("Serbia")
+    assert region_name("419") == .Some("Latin America")
+    assert region_name("001") == .Some("world")
+    assert variant_name("1901") == .Some("Traditional German orthography")
+    assert region_name("QQ") == .Some("Private use")
+    assert region_name("AB") == .None
+}
+
+test "builds display names" {
+    assert display_name(parse("sr-Latn-RS")?) == "Serbian (Latin, Serbia)"
+    assert display_name(parse("zh-Hant-TW")?) == "Chinese (Traditional, Taiwan)"
+    assert display_name(parse("de-CH-1901")?) == "German (Switzerland, Traditional German orthography)"
+    assert display_name(parse("en")?) == "English"
+    assert display_name(parse("x-private")?) == "Private use"
+    assert display_name(parse("i-klingon")?) == "Klingon"
+    assert display_name(parse("zzz-ZZ")?) == "zzz (Unknown Region)"
+}

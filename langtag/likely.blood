@@ -1,0 +1,54 @@
+namespace langtag
+
+/// Adds likely subtags with the CLDR "Add Likely Subtags" algorithm (UTS #35)
+/// and the bundled CLDR likelySubtags table: `zh-TW` -> `zh-Hant-TW`,
+/// `und-RU` -> `ru-Cyrl-RU`, `sr` -> `sr-Cyrl-RS`. The tag is canonicalized
+/// first, `Zzzz` and `ZZ` count as missing, and variants, extensions and
+/// private use are kept. `.None` for private-use-only and unmapped
+/// grandfathered tags, and for languages CLDR has no data for.
+pub fn maximize(t: Tag) -> Option<Tag> {
+    let c = canonicalize(t).tag
+    if !(c.kind is .LangTag) || !c.extlangs.is_empty() {
+        return .None
+    }
+    if c.script == "Zzzz" { c.script = "" }
+    if c.r#region == "ZZ" { c.r#region = "" }
+    if c.language != "und" && !c.script.is_empty() && !c.r#region.is_empty() {
+        return .Some(c)
+    }
+    let keys: Vec<str> = []
+    if !c.script.is_empty() && !c.r#region.is_empty() { keys.push("${c.language}-${c.script}-${c.r#region}") }
+    if !c.script.is_empty() { keys.push("${c.language}-${c.script}") }
+    if !c.r#region.is_empty() { keys.push("${c.language}-${c.r#region}") }
+    keys.push(c.language.clone())
+    for k in keys {
+        if langtag.data.find(langtag.data.CLDR_LIKELY_SUBTAGS, k) is .Some(row) {
+            let m = (try parse(langtag.data.field(row, 1))).ok() ?? return .None
+            if c.language == "und" { c.language = m.language }
+            if c.script.is_empty() { c.script = m.script }
+            if c.r#region.is_empty() { c.r#region = m.r#region }
+            return .Some(c)
+        }
+    }
+    .None
+}
+
+/// Removes the subtags `maximize` would add back ("Remove Likely Subtags",
+/// favoring region, in UTS #35): `zh-Hant-TW` -> `zh-TW`, `en-Latn-US` -> `en`,
+/// `sr-Cyrl-RS` -> `sr`. Variants, extensions and private use are kept.
+/// `.None` when `maximize` gives `.None`.
+pub fn minimize(t: Tag) -> Option<Tag> {
+    let max = maximize(t) ?? return .None
+    let core = Tag { language: max.language.clone(), script: max.script.clone(), r#region: max.r#region.clone() }
+    let trials: Vec<Tag> = [
+        Tag { language: max.language.clone() },
+        Tag { language: max.language.clone(), r#region: max.r#region.clone() },
+        Tag { language: max.language.clone(), script: max.script.clone() },
+    ]
+    for trial in trials {
+        if maximize(trial) is .Some(m) && m == core {
+            return .Some(Tag { language: trial.language.clone(), script: trial.script.clone(), r#region: trial.r#region.clone(), ..max })
+        }
+    }
+    .Some(max)
+}

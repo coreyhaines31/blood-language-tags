@@ -1,0 +1,10 @@
+namespace langtag
+
+/// The library version.
+pub const VERSION: str = "0.1.0"
+
+/// The File-Date of the bundled IANA Language Subtag Registry.
+pub fn iana_file_date() -> str { langtag.data.IANA_FILE_DATE }
+
+/// The Unicode CLDR release the bundled names and likely subtags come from.
+pub fn cldr_version() -> str { langtag.data.CLDR_VERSION }

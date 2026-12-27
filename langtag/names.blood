@@ -1,0 +1,64 @@
+namespace langtag
+
+/// The English name of a language subtag such as "en" or "yue" (any case).
+/// Uses the CLDR name when CLDR has one, else the IANA registry's first
+/// Description. `.None` when neither knows the subtag.
+pub fn language_name(code: str) -> Option<str> {
+    let c = std.text.ascii_lower_str(code)
+    if langtag.data.find(langtag.data.CLDR_LANGUAGE_NAMES, c) is .Some(row) {
+        return .Some(langtag.data.field(row, 1))
+    }
+    langtag.iana.find_language(c).map { move r => r.description }
+}
+
+/// The English name of a script subtag such as "Hant" (any case).
+pub fn script_name(code: str) -> Option<str> {
+    let c = title_case(code)
+    if langtag.data.find(langtag.data.CLDR_SCRIPT_NAMES, c) is .Some(row) {
+        return .Some(langtag.data.field(row, 1))
+    }
+    langtag.iana.find_script(c).map { move r => r.description }
+}
+
+/// The English name of a region subtag such as "TW" or "419" (any case).
+pub fn region_name(code: str) -> Option<str> {
+    let c = std.text.ascii_upper_str(code)
+    if langtag.data.find(langtag.data.CLDR_REGION_NAMES, c) is .Some(row) {
+        return .Some(langtag.data.field(row, 1))
+    }
+    langtag.iana.find_region(c).map { move r => r.description }
+}
+
+/// The English name of a variant subtag such as "1901" (any case).
+pub fn variant_name(code: str) -> Option<str> {
+    let c = std.text.ascii_lower_str(code)
+    if langtag.data.find(langtag.data.CLDR_VARIANT_NAMES, c) is .Some(row) {
+        return .Some(langtag.data.field(row, 1))
+    }
+    langtag.iana.find_variant(c).map { move r => r.description }
+}
+
+/// An English description of the whole tag in the CLDR style
+/// "Language (Script, Region, Variant)", such as "Serbian (Latin, Serbia)".
+/// Unknown subtags appear as their code. Grandfathered tags use their IANA
+/// description; private-use-only tags are "Private use".
+pub fn display_name(t: Tag) -> str {
+    match t.kind {
+        .PrivateUse => return "Private use",
+        .Grandfathered => {
+            return (langtag.iana.find_legacy(t.grandfathered).map { move r => r.description }) ?? t.grandfathered.clone()
+        },
+        .LangTag => {},
+    }
+    let out = language_name(t.language) ?? t.language.clone()
+    let details: Vec<str> = []
+    if !t.script.is_empty() { details.push(script_name(t.script) ?? t.script.clone()) }
+    if !t.r#region.is_empty() { details.push(region_name(t.r#region) ?? t.r#region.clone()) }
+    for v in t.variants { details.push(variant_name(v) ?? v.clone()) }
+    if !details.is_empty() {
+        out.push(" (")
+        out.push(std.text.join(details, ", "))
+        out.push(")")
+    }
+    out
+}

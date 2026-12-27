@@ -1,0 +1,294 @@
+namespace langtag
+
+/// The longest tag `parse` accepts, in bytes. RFC 5646 sets no limit but asks
+/// implementations to handle at least 35 characters; 255 leaves room for long
+/// extension and private-use sequences.
+pub const MAX_TAG_LEN: u64 = 255
+
+/// Which production of the RFC 5646 grammar a tag matched.
+@derive(Copy, std.Eq, std.Show)
+pub enum Kind {
+    /// A normal tag: language, then optional extlangs, script, region, variants,
+    /// extensions and private use.
+    LangTag
+    /// A tag made only of private-use subtags, such as `x-private`.
+    PrivateUse
+    /// One of the 26 grandfathered tags in the IANA registry, such as `i-klingon`.
+    Grandfathered
+}
+
+/// An extension sequence: a singleton such as `u` and the subtags after it.
+@derive(std.Eq, std.Show)
+pub struct Extension {
+    pub singleton: str
+    pub subtags: Vec<str>
+}
+
+/// A parsed language tag. Every subtag is stored in the case RFC 5646 recommends:
+/// lowercase language, extlangs and variants, title-case script, uppercase region,
+/// and lowercase extensions and private use. Empty strings and empty lists mean
+/// the tag has no such subtag.
+@derive(std.Eq, std.Show)
+pub struct Tag {
+    pub kind: Kind = .LangTag
+    pub language: str = ""
+    pub extlangs: Vec<str> = []
+    pub script: str = ""
+    pub r#region: str = ""
+    pub variants: Vec<str> = []
+    pub extensions: Vec<Extension> = []
+    /// The subtags after `x`, without the `x`.
+    pub private_use: Vec<str> = []
+    /// For a grandfathered tag, the tag as the IANA registry writes it.
+    pub grandfathered: str = ""
+}
+
+/// Why a tag is not well-formed.
+@derive(Copy, std.Eq, std.Show)
+pub enum Problem {
+    Empty
+    TooLong
+    BadCharacter
+    EmptySubtag
+    SubtagTooLong
+    BadLanguage
+    UnexpectedSubtag
+    DuplicateVariant
+    DuplicateSingleton
+    EmptyExtension
+    EmptyPrivateUse
+}
+
+/// The failure `parse` raises for a malformed tag.
+@derive(std.Eq, std.Show)
+pub struct BadTag {
+    pub problem: Problem
+    /// The subtag or character at fault, or "" when the whole tag is at fault.
+    pub subtag: str
+    /// The byte offset in the input where `subtag` starts.
+    pub index: u64
+}
+
+/// A stable snake_case code for the problem, for JSON output and logs.
+pub fn Problem.code(p: Problem) -> str {
+    match p {
+        .Empty => "empty",
+        .TooLong => "too_long",
+        .BadCharacter => "bad_character",
+        .EmptySubtag => "empty_subtag",
+        .SubtagTooLong => "subtag_too_long",
+        .BadLanguage => "bad_language",
+        .UnexpectedSubtag => "unexpected_subtag",
+        .DuplicateVariant => "duplicate_variant",
+        .DuplicateSingleton => "duplicate_singleton",
+        .EmptyExtension => "empty_extension",
+        .EmptyPrivateUse => "empty_private_use",
+    }
+}
+
+/// A one-line English explanation of the failure.
+pub fn BadTag.message(e: BadTag) -> str {
+    let s = e.subtag.clone()
+    match e.problem {
+        .Empty => "the tag is empty",
+        .TooLong => "the tag is longer than ${MAX_TAG_LEN} characters",
+        .BadCharacter => if s == "_" {
+            "'_' at offset ${e.index} is not allowed; separate subtags with '-'"
+        } else {
+            "character '$s' at offset ${e.index} is not allowed; use ASCII letters, digits and '-'"
+        },
+        .EmptySubtag => "empty subtag at offset ${e.index} (two '-' in a row, or a '-' at either end)",
+        .SubtagTooLong => "subtag '$s' is longer than 8 characters",
+        .BadLanguage => "'$s' is not a language subtag (2 to 8 letters) or 'x'",
+        .UnexpectedSubtag => "subtag '$s' at offset ${e.index} is out of place",
+        .DuplicateVariant => "variant '$s' appears twice",
+        .DuplicateSingleton => "extension '$s' appears twice",
+        .EmptyExtension => "extension '$s' has no subtags",
+        .EmptyPrivateUse => "'x' has no private-use subtags after it",
+    }
+}
+
+/// Parses a BCP 47 language tag (RFC 5646) into its subtags.
+///
+/// Matching is case-insensitive and the result is stored in canonical case,
+/// but no registry mapping is applied: `parse("iw")` keeps `iw`. Use
+/// `canonicalize` for that. Separators must be `-`; `en_US` is refused.
+/// Duplicate variants or extension singletons are refused, as RFC 5646
+/// section 2.2.9 requires of valid tags.
+pub fn parse(input: str) -> Tag fails { BadTag } {
+    if input.is_empty() {
+        fail BadTag { problem: .Empty, subtag: "", index: 0 }
+    }
+    if input.len() > MAX_TAG_LEN {
+        fail BadTag { problem: .TooLong, subtag: "", index: 0 }
+    }
+    for i in 0..input.len() {
+        let b = input.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '-') {
+            let end = i + 1
+            while end < input.len() && !input.is_char_boundary(end) { end += 1 }
+            let bad: view str = input[i..end]
+            fail BadTag { problem: .BadCharacter, subtag: bad.to_owned(), index: i }
+        }
+    }
+    let lower = std.text.ascii_lower_str(input)
+    let parts = lower.split("-")
+    let offsets: Vec<u64> = []
+    let at: u64 = 0
+    for p in parts {
+        offsets.push(at)
+        if p.is_empty() {
+            fail BadTag { problem: .EmptySubtag, subtag: "", index: at }
+        }
+        if p.len() > 8 {
+            fail BadTag { problem: .SubtagTooLong, subtag: p.clone(), index: at }
+        }
+        at += p.len() + 1
+    }
+    let gf = grandfathered_form(lower)
+    if !gf.is_empty() {
+        // Regular grandfathered tags such as zh-hakka also fit the langtag
+        // grammar; keep their subtags too. Irregular ones such as i-klingon do not.
+        let t = (try parse_parts(parts, offsets)).ok() ?? Tag {}
+        return Tag { kind: .Grandfathered, grandfathered: gf, ..t }
+    }
+    parse_parts(parts, offsets)?
+}
+
+/// Parses the lowercase, non-empty subtags of a tag that is not grandfathered.
+priv fn parse_parts(parts: Vec<str>, offsets: Vec<u64>) -> Tag fails { BadTag } {
+    let n = parts.len()
+    let first = parts[0].clone()
+    if first == "x" {
+        let pu = private_use_after(parts, offsets, 0)?
+        return Tag { kind: .PrivateUse, private_use: pu }
+    }
+    if !(first.len() >= 2 && is_alpha(first)) {
+        fail BadTag { problem: .BadLanguage, subtag: first, index: 0 }
+    }
+    let t = Tag { language: first.clone() }
+    let i: u64 = 1
+    if first.len() <= 3 {
+        while i < n && t.extlangs.len() < 3 && parts[i].len() == 3 && is_alpha(parts[i]) {
+            t.extlangs.push(parts[i].clone())
+            i += 1
+        }
+    }
+    if i < n && parts[i].len() == 4 && is_alpha(parts[i]) {
+        t.script = title_case(parts[i])
+        i += 1
+    }
+    if i < n && ((parts[i].len() == 2 && is_alpha(parts[i])) || (parts[i].len() == 3 && is_digits(parts[i]))) {
+        t.r#region = std.text.ascii_upper_str(parts[i])
+        i += 1
+    }
+    while i < n && is_variant(parts[i]) {
+        if t.variants.contains(parts[i]) {
+            fail BadTag { problem: .DuplicateVariant, subtag: parts[i].clone(), index: offsets[i] }
+        }
+        t.variants.push(parts[i].clone())
+        i += 1
+    }
+    while i < n && parts[i].len() == 1 && parts[i] != "x" {
+        let singleton = parts[i].clone()
+        for e in t.extensions {
+            if e.singleton == singleton {
+                fail BadTag { problem: .DuplicateSingleton, subtag: singleton.clone(), index: offsets[i] }
+            }
+        }
+        let start = i
+        i += 1
+        let subtags: Vec<str> = []
+        while i < n && parts[i].len() >= 2 {
+            subtags.push(parts[i].clone())
+            i += 1
+        }
+        if subtags.is_empty() {
+            fail BadTag { problem: .EmptyExtension, subtag: singleton, index: offsets[start] }
+        }
+        t.extensions.push(Extension { singleton, subtags })
+    }
+    if i < n && parts[i] == "x" {
+        t.private_use = private_use_after(parts, offsets, i)?
+        i = n
+    }
+    if i < n {
+        fail BadTag { problem: .UnexpectedSubtag, subtag: parts[i].clone(), index: offsets[i] }
+    }
+    t
+}
+
+/// The private-use subtags after the `x` at `parts[x]`; there must be at least one.
+priv fn private_use_after(parts: Vec<str>, offsets: Vec<u64>, x: u64) -> Vec<str> fails { BadTag } {
+    if x + 1 >= parts.len() {
+        fail BadTag { problem: .EmptyPrivateUse, subtag: "x", index: offsets[x] }
+    }
+    let out: Vec<str> = []
+    for i in x + 1..parts.len() {
+        out.push(parts[i].clone())
+    }
+    out
+}
+
+/// The registered form of `lower` when it is a grandfathered tag, else "".
+priv fn grandfathered_form(lower: str) -> str {
+    let .Some(r) = langtag.iana.find_legacy(lower) else { return "" }
+    if r.kind == "grandfathered" { r.subtag } else { "" }
+}
+
+/// Formats the tag with canonical case, without applying any registry mapping.
+pub fn Tag.to_str(t: Tag) -> str {
+    if t.kind is .Grandfathered {
+        return t.grandfathered.clone()
+    }
+    let parts: Vec<str> = []
+    if !t.language.is_empty() { parts.push(t.language.clone()) }
+    for e in t.extlangs { parts.push(e.clone()) }
+    if !t.script.is_empty() { parts.push(t.script.clone()) }
+    if !t.r#region.is_empty() { parts.push(t.r#region.clone()) }
+    for v in t.variants { parts.push(v.clone()) }
+    for e in t.extensions {
+        parts.push(e.singleton.clone())
+        for s in e.subtags { parts.push(s.clone()) }
+    }
+    if !t.private_use.is_empty() {
+        parts.push("x")
+        for s in t.private_use { parts.push(s.clone()) }
+    }
+    std.text.join(parts, "-")
+}
+
+/// True when `input` is a well-formed BCP 47 tag.
+pub fn is_well_formed(input: str) -> bool {
+    (try parse(input)).is_ok()
+}
+
+priv fn is_alpha(s: str) -> bool {
+    for i in 0..s.len() {
+        if !std.text.is_ascii_alpha(s.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn is_digits(s: str) -> bool {
+    for i in 0..s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) { return false }
+    }
+    true
+}
+
+/// variant = 5*8alphanum / (DIGIT 3alphanum); the caller checked the characters.
+priv fn is_variant(s: str) -> bool {
+    s.len() >= 5 || (s.len() == 4 && std.text.is_ascii_digit(s.byte(0)))
+}
+
+/// `latn` -> `Latn`.
+pub fn title_case(s: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        b.push_byte(if i == 0 { std.text.ascii_upper(c) } else { std.text.ascii_lower(c) })
+    }
+    // ASCII case mapping leaves UTF-8 valid, so this never falls back.
+    b.to_str() ?? ""
+}

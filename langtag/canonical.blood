@@ -1,0 +1,123 @@
+namespace langtag
+
+/// One replacement `canonicalize` made.
+@derive(std.Eq, std.Show)
+pub struct Change {
+    /// What was replaced: "grandfathered", "redundant", "extlang", "language",
+    /// "script", "region", "variant" or "extension_order".
+    pub kind: str
+    pub from: str
+    pub to: str
+}
+
+/// A tag in canonical form and the replacements that produced it.
+@derive(std.Eq, std.Show)
+pub struct Canonical {
+    pub tag: Tag
+    pub changes: Vec<Change>
+}
+
+/// Puts a tag in the canonical form of RFC 5646 section 4.5, using the bundled
+/// IANA registry:
+///
+/// 1. extension sequences are ordered by singleton (their contents are kept);
+/// 2. a grandfathered tag, or a redundant tag making up everything before the
+///    extensions, is replaced by its Preferred-Value (`zh-hakka` -> `hak`,
+///    `sgn-BR` -> `bzs`);
+/// 3. an extlang is replaced by its Preferred-Value when the language matches
+///    its Prefix (`zh-yue` -> `yue`);
+/// 4. deprecated language, script, region and variant subtags with a
+///    Preferred-Value are replaced (`iw` -> `he`, `in` -> `id`, `BU` -> `MM`);
+/// 5. case follows RFC 5646 section 2.1.1 (already true of any parsed tag).
+///
+/// Grandfathered tags without a Preferred-Value, such as `i-default`, and
+/// private-use tags are returned unchanged. Suppress-Script is not applied:
+/// `en-Latn` stays `en-Latn`.
+pub fn canonicalize(t: Tag) -> Canonical {
+    let changes: Vec<Change> = []
+    let tag = t.clone()
+    if tag.kind is .Grandfathered {
+        let .Some(r) = langtag.iana.find_legacy(tag.grandfathered) else { return Canonical { tag, changes } }
+        if r.preferred.is_empty() {
+            return Canonical { tag, changes }
+        }
+        let next = (try parse(r.preferred)).ok() ?? return Canonical { tag, changes }
+        changes.push(Change { kind: "grandfathered", from: tag.to_str(), to: next.to_str() })
+        tag = next
+    }
+    if tag.kind is .PrivateUse {
+        return Canonical { tag, changes }
+    }
+    let core = core_str(tag)
+    if langtag.iana.find_legacy(core) is .Some(r) && r.kind == "redundant" && !r.preferred.is_empty() {
+        if (try parse(r.preferred)).ok() is .Some(p) {
+            changes.push(Change { kind: "redundant", from: core.clone(), to: p.to_str() })
+            tag = Tag {
+                language: p.language,
+                extlangs: p.extlangs,
+                script: p.script,
+                r#region: p.r#region,
+                variants: p.variants,
+                ..tag
+            }
+        }
+    }
+    if tag.extlangs.len() > 0 {
+        let e = tag.extlangs[0].clone()
+        if langtag.iana.find_extlang(e) is .Some(r) && !r.preferred.is_empty() && r.prefixes.contains(tag.language) {
+            changes.push(Change { kind: "extlang", from: "${tag.language}-$e", to: r.preferred.clone() })
+            tag.language = r.preferred.clone()
+            let rest: Vec<str> = []
+            for i in 1..tag.extlangs.len() { rest.push(tag.extlangs[i].clone()) }
+            tag.extlangs = rest
+        }
+    }
+    if langtag.iana.find_language(tag.language) is .Some(r) && !r.preferred.is_empty() {
+        changes.push(Change { kind: "language", from: tag.language.clone(), to: r.preferred.clone() })
+        tag.language = r.preferred.clone()
+    }
+    if !tag.script.is_empty() && langtag.iana.find_script(tag.script) is .Some(r) && !r.preferred.is_empty() {
+        changes.push(Change { kind: "script", from: tag.script.clone(), to: r.preferred.clone() })
+        tag.script = r.preferred.clone()
+    }
+    if !tag.r#region.is_empty() && langtag.iana.find_region(tag.r#region) is .Some(r) && !r.preferred.is_empty() {
+        changes.push(Change { kind: "region", from: tag.r#region.clone(), to: r.preferred.clone() })
+        tag.r#region = r.preferred.clone()
+    }
+    let variants: Vec<str> = []
+    for v in tag.variants {
+        if langtag.iana.find_variant(v) is .Some(r) && !r.preferred.is_empty() {
+            changes.push(Change { kind: "variant", from: v.clone(), to: r.preferred.clone() })
+            if !variants.contains(r.preferred) { variants.push(r.preferred.clone()) }
+        } else {
+            variants.push(v.clone())
+        }
+    }
+    tag.variants = variants
+    let before = singletons(tag)
+    tag.extensions.sort_by { a, b => std.text.cmp(a.singleton, b.singleton) }
+    let after = singletons(tag)
+    if before != after {
+        changes.push(Change { kind: "extension_order", from: before, to: after })
+    }
+    Canonical { tag, changes }
+}
+
+/// Parses `input` and returns its canonical form as a string.
+pub fn canonical(input: str) -> str fails { BadTag } {
+    canonicalize(parse(input)?).tag.to_str()
+}
+
+/// The language, extlangs, script, region and variants of a tag, without
+/// extensions or private use, as a string.
+priv fn core_str(t: Tag) -> str {
+    let core = Tag { kind: .LangTag, extensions: [], private_use: [], grandfathered: "", ..t.clone() }
+    core.to_str()
+}
+
+/// The tag's extension singletons in order, such as "u-a".
+priv fn singletons(t: Tag) -> str {
+    let out: Vec<str> = []
+    for e in t.extensions { out.push(e.singleton.clone()) }
+    std.text.join(out, "-")
+}

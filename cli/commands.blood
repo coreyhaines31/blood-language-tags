@@ -1,0 +1,307 @@
+namespace langtag_cli
+
+// JSON shapes. Absent subtags are null; lists are always present.
+
+@derive(std.Json)
+priv struct JsonExtension {
+    singleton: str
+    subtags: Vec<str>
+}
+
+@derive(std.Json)
+priv struct JsonTag {
+    tag: str
+    /// "langtag", "privateuse" or "grandfathered".
+    kind: str
+    language: Option<str>
+    extlangs: Vec<str>
+    script: Option<str>
+    r#region: Option<str>
+    variants: Vec<str>
+    extensions: Vec<JsonExtension>
+    private_use: Vec<str>
+}
+
+@derive(std.Json)
+priv struct JsonChange {
+    kind: str
+    from: str
+    to: str
+}
+
+@derive(std.Json)
+priv struct JsonIssue {
+    code: str
+    subtag: str
+    /// false for advice that does not make the tag invalid.
+    error: bool
+}
+
+@derive(std.Json)
+priv struct JsonError {
+    ok: bool
+    error: str
+    message: str
+    input: Option<str>
+    subtag: Option<str>
+    index: Option<u64>
+}
+
+@derive(std.Json)
+priv struct JsonParse {
+    ok: bool
+    input: str
+    parsed: JsonTag
+}
+
+@derive(std.Json)
+priv struct JsonCanonical {
+    ok: bool
+    input: str
+    canonical: str
+    changes: Vec<JsonChange>
+}
+
+@derive(std.Json)
+priv struct JsonValidate {
+    ok: bool
+    input: str
+    valid: bool
+    issues: Vec<JsonIssue>
+}
+
+@derive(std.Json)
+priv struct JsonLikely {
+    ok: bool
+    input: str
+    result: Option<str>
+}
+
+@derive(std.Json)
+priv struct JsonInfo {
+    ok: bool
+    input: str
+    parsed: JsonTag
+    canonical: str
+    changes: Vec<JsonChange>
+    display_name: str
+    language_name: Option<str>
+    script_name: Option<str>
+    region_name: Option<str>
+    variant_names: Vec<str>
+    suppress_script: Option<str>
+    maximized: Option<str>
+    minimized: Option<str>
+    valid: bool
+    issues: Vec<JsonIssue>
+}
+
+@derive(std.Json)
+priv struct JsonVersion {
+    ok: bool
+    version: str
+    iana_file_date: str
+    cldr_version: str
+}
+
+priv fn out(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(s)?
+}
+
+priv fn out_json<T: std.Json>(v: T) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let s = std.json.encode(v)
+    s.push("\n")
+    out(s)?
+}
+
+priv fn opt(s: str) -> Option<str> {
+    if s.is_empty() { .None } else { .Some(s.clone()) }
+}
+
+priv fn kind_code(k: langtag.Kind) -> str {
+    match k {
+        .LangTag => "langtag",
+        .PrivateUse => "privateuse",
+        .Grandfathered => "grandfathered",
+    }
+}
+
+priv fn json_tag(t: langtag.Tag) -> JsonTag {
+    let exts: Vec<JsonExtension> = []
+    for e in t.extensions { exts.push(JsonExtension { singleton: e.singleton.clone(), subtags: e.subtags.clone() }) }
+    JsonTag {
+        tag: t.to_str(),
+        kind: kind_code(t.kind),
+        language: opt(t.language),
+        extlangs: t.extlangs.clone(),
+        script: opt(t.script),
+        r#region: opt(t.r#region),
+        variants: t.variants.clone(),
+        extensions: exts,
+        private_use: t.private_use.clone(),
+    }
+}
+
+priv fn json_changes(cs: Vec<langtag.Change>) -> Vec<JsonChange> {
+    let out: Vec<JsonChange> = []
+    for c in cs { out.push(JsonChange { kind: c.kind.clone(), from: c.from.clone(), to: c.to.clone() }) }
+    out
+}
+
+priv fn json_issues(is: Vec<langtag.Issue>) -> Vec<JsonIssue> {
+    let out: Vec<JsonIssue> = []
+    for i in is { out.push(JsonIssue { code: i.kind.code(), subtag: i.subtag.clone(), error: i.kind.is_error() }) }
+    out
+}
+
+priv fn tag_str(move t: Option<langtag.Tag>) -> Option<str> {
+    t.map { move x => x.to_str() }
+}
+
+/// Appends "label: value" with the values lined up.
+priv fn row(mut s: str, label: str, value: str) {
+    s.push(label)
+    s.push(":")
+    for _ in label.len()..16 { s.push(" ") }
+    s.push(value)
+    s.push("\n")
+}
+
+priv fn usage_error(r: Request, message: str) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if r.json {
+        out_json(JsonError { ok: false, error: "usage", message: message.clone(), input: .None, subtag: .None, index: .None })?
+    } else {
+        std.sys.Stdio.eprintln("langtag: $message\nRun 'langtag --help' for usage.")
+    }
+    EXIT_USAGE
+}
+
+priv fn bad_tag(r: Request, e: langtag.BadTag) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if r.json {
+        out_json(JsonError {
+            ok: false,
+            error: e.problem.code(),
+            message: e.message(),
+            input: .Some(r.tag.clone()),
+            subtag: opt(e.subtag),
+            index: .Some(e.index),
+        })?
+    } else {
+        std.sys.Stdio.eprintln("langtag: '${r.tag}' is not a well-formed language tag: ${e.message()}")
+    }
+    EXIT_BAD_TAG
+}
+
+priv fn version(r: Request) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if r.json {
+        out_json(JsonVersion { ok: true, version: langtag.VERSION, iana_file_date: langtag.iana_file_date(), cldr_version: langtag.cldr_version() })?
+    } else {
+        out("langtag ${langtag.VERSION}\nIANA Language Subtag Registry, File-Date ${langtag.iana_file_date()}\nUnicode CLDR ${langtag.cldr_version()}\n")?
+    }
+    EXIT_OK
+}
+
+priv fn parse_cmd(r: Request, t: langtag.Tag) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if r.json {
+        out_json(JsonParse { ok: true, input: r.tag.clone(), parsed: json_tag(t) })?
+        return EXIT_OK
+    }
+    let s: str = ""
+    row(mut s, "tag", t.to_str())
+    row(mut s, "kind", kind_code(t.kind))
+    if !t.language.is_empty() { row(mut s, "language", t.language) }
+    if !t.extlangs.is_empty() { row(mut s, "extlangs", std.text.join(t.extlangs, " ")) }
+    if !t.script.is_empty() { row(mut s, "script", t.script) }
+    if !t.r#region.is_empty() { row(mut s, "region", t.r#region) }
+    if !t.variants.is_empty() { row(mut s, "variants", std.text.join(t.variants, " ")) }
+    for e in t.extensions {
+        row(mut s, "extension", "${e.singleton}-${std.text.join(e.subtags, "-")}")
+    }
+    if !t.private_use.is_empty() { row(mut s, "private use", "x-${std.text.join(t.private_use, "-")}") }
+    out(s)?
+    EXIT_OK
+}
+
+priv fn canonical_cmd(r: Request, t: langtag.Tag) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let c = langtag.canonicalize(t)
+    if r.json {
+        out_json(JsonCanonical { ok: true, input: r.tag.clone(), canonical: c.tag.to_str(), changes: json_changes(c.changes) })?
+    } else {
+        out("${c.tag.to_str()}\n")?
+    }
+    EXIT_OK
+}
+
+priv fn validate_cmd(r: Request, t: langtag.Tag) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let issues = langtag.check(t)
+    let valid = langtag.is_valid(t)
+    if r.json {
+        out_json(JsonValidate { ok: true, input: r.tag.clone(), valid, issues: json_issues(issues) })?
+    } else {
+        let s: str = if valid { "valid: ${t.to_str()}\n" } else { "invalid: ${t.to_str()}\n" }
+        for i in issues {
+            let level = if i.kind.is_error() { "error" } else { "advice" }
+            s.push("  $level ${i.kind.code()}: ${i.subtag}\n")
+        }
+        out(s)?
+    }
+    if valid { EXIT_OK } else { EXIT_BAD_TAG }
+}
+
+priv fn likely_cmd(r: Request, t: langtag.Tag) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let result = if r.command == "maximize" { tag_str(langtag.maximize(t)) } else { tag_str(langtag.minimize(t)) }
+    let found = result.is_some()
+    if r.json {
+        out_json(JsonLikely { ok: found, input: r.tag.clone(), result })?
+    } else if result is .Some(s) {
+        out("$s\n")?
+    } else {
+        std.sys.Stdio.eprintln("langtag: no likely subtags known for '${r.tag}'")
+    }
+    if found { EXIT_OK } else { EXIT_BAD_TAG }
+}
+
+priv fn info_cmd(r: Request, t: langtag.Tag) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let i = langtag.describe(t)
+    if r.json {
+        out_json(JsonInfo {
+            ok: true,
+            input: r.tag.clone(),
+            parsed: json_tag(i.tag),
+            canonical: i.canonical.tag.to_str(),
+            changes: json_changes(i.canonical.changes),
+            display_name: i.display_name.clone(),
+            language_name: i.language_name.clone(),
+            script_name: i.script_name.clone(),
+            region_name: i.region_name.clone(),
+            variant_names: i.variant_names.clone(),
+            suppress_script: opt(i.suppress_script),
+            maximized: tag_str(i.maximized.clone()),
+            minimized: tag_str(i.minimized.clone()),
+            valid: i.valid,
+            issues: json_issues(i.issues),
+        })?
+        return EXIT_OK
+    }
+    let s: str = ""
+    row(mut s, "tag", i.tag.to_str())
+    row(mut s, "canonical", i.canonical.tag.to_str())
+    for c in i.canonical.changes { row(mut s, "replaced", "${c.kind} ${c.from} -> ${c.to}") }
+    row(mut s, "name", i.display_name)
+    if i.language_name is .Some(n) { row(mut s, "language", "${i.canonical.tag.language} ($n)") }
+    if i.script_name is .Some(n) { row(mut s, "script", "${i.canonical.tag.script} ($n)") }
+    if i.region_name is .Some(n) { row(mut s, "region", "${i.canonical.tag.r#region} ($n)") }
+    for j in 0..i.variant_names.len() {
+        row(mut s, "variant", "${i.canonical.tag.variants[j]} (${i.variant_names[j]})")
+    }
+    if !i.suppress_script.is_empty() { row(mut s, "suppress script", i.suppress_script) }
+    if tag_str(i.maximized.clone()) is .Some(m) { row(mut s, "maximized", m) }
+    if tag_str(i.minimized.clone()) is .Some(m) { row(mut s, "minimized", m) }
+    row(mut s, "valid", if i.valid { "yes" } else { "no" })
+    for x in i.issues {
+        let level = if x.kind.is_error() { "error" } else { "advice" }
+        row(mut s, level, "${x.kind.code()} ${x.subtag}")
+    }
+    out(s)?
+    EXIT_OK
+}

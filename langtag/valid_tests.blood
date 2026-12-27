@@ -1,0 +1,51 @@
+namespace langtag
+
+priv fn codes(input: str) -> Vec<str> {
+    let t = parse(input) ?? return ["<malformed>"]
+    let out: Vec<str> = []
+    for i in check(t) { out.push("${i.kind.code()}:${i.subtag}") }
+    out
+}
+
+priv fn valid(input: str) -> bool {
+    let t = parse(input) ?? return false
+    is_valid(t)
+}
+
+test "accepts registered tags" {
+    assert valid("en-US")
+    assert valid("zh-Hant-TW")
+    assert valid("sr-Latn-RS")
+    assert valid("es-419")
+    assert valid("de-CH-1901")
+    assert valid("en-US-x-twain")
+    assert valid("x-private")
+    assert valid("sl-rozaj-biske")
+    assert valid("en-u-ca-gregory-t-ja")
+    assert valid("qaa-Qaaa-QM")
+    assert codes("en-US") == []
+}
+
+test "flags unregistered subtags" {
+    assert !valid("zzz")
+    assert codes("zzz-Abcd-AB-abcde") == ["unknown_language:zzz", "unknown_script:Abcd", "unknown_region:AB", "unknown_variant:abcde"]
+    assert codes("zh-xyz") == ["unknown_extlang:xyz"]
+    assert codes("en-a-foo") == ["unknown_extension:a"]
+    assert !valid("en-a-foo")
+}
+
+test "flags extlangs under the wrong prefix" {
+    assert codes("en-yue") == ["extlang_prefix:yue"]
+    assert codes("zh-yue-gan") == ["extlang_prefix:gan"]
+    assert valid("zh-yue")
+}
+
+test "advises on deprecated subtags and variant prefixes without invalidating" {
+    assert codes("iw") == ["deprecated:iw"]
+    assert valid("iw")
+    assert codes("de-DD") == ["deprecated:DD"]
+    assert codes("en-1901") == ["variant_prefix:1901"]
+    assert valid("en-1901")
+    assert codes("sl-biske") == ["variant_prefix:biske"]
+    assert codes("i-klingon") == ["deprecated:i-klingon"]
+}

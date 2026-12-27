@@ -1,0 +1,28 @@
+namespace langtag
+
+test "describes a tag" {
+    let i = info("sr-Latn-RS")?
+    assert i.display_name == "Serbian (Latin, Serbia)"
+    assert i.language_name == .Some("Serbian")
+    assert i.script_name == .Some("Latin")
+    assert i.region_name == .Some("Serbia")
+    assert i.canonical.tag.to_str() == "sr-Latn-RS"
+    assert (i.maximized.map { move m => m.to_str() }) == .Some("sr-Latn-RS")
+    assert (i.minimized.map { move m => m.to_str() }) == .Some("sr-Latn")
+    assert i.valid
+    assert i.issues.is_empty()
+}
+
+test "describes the canonical form of a deprecated tag" {
+    let i = info("iw-IL")?
+    assert i.tag.language == "iw"
+    assert i.canonical.tag.to_str() == "he-IL"
+    assert i.language_name == .Some("Hebrew")
+    assert i.suppress_script == "Hebr"
+    assert i.issues == [Issue { kind: .Deprecated, subtag: "iw" }]
+    assert i.valid
+}
+
+test "info refuses malformed tags" {
+    assert (try info("en--US")).is_err()
+}

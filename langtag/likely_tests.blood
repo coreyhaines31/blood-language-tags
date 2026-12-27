@@ -1,0 +1,52 @@
+namespace langtag
+
+priv fn max_of(input: str) -> str {
+    let t = parse(input) ?? return "<malformed>"
+    (maximize(t).map { move m => m.to_str() }) ?? "<none>"
+}
+
+priv fn min_of(input: str) -> str {
+    let t = parse(input) ?? return "<malformed>"
+    (minimize(t).map { move m => m.to_str() }) ?? "<none>"
+}
+
+test "adds likely subtags" {
+    assert max_of("zh-TW") == "zh-Hant-TW"
+    assert max_of("zh") == "zh-Hans-CN"
+    assert max_of("zh-Hant") == "zh-Hant-TW"
+    assert max_of("en") == "en-Latn-US"
+    assert max_of("sr") == "sr-Cyrl-RS"
+    assert max_of("sr-ME") == "sr-Latn-ME"
+    assert max_of("und-RU") == "ru-Cyrl-RU"
+    assert max_of("und-Arab") == "ar-Arab-EG"
+    assert max_of("und") == "en-Latn-US"
+    assert max_of("es-419") == "es-Latn-419"
+}
+
+test "keeps present subtags, variants and extensions" {
+    assert max_of("sr-Latn-RS") == "sr-Latn-RS"
+    assert max_of("de-CH-1901") == "de-Latn-CH-1901"
+    assert max_of("en-u-ca-buddhist-x-foo") == "en-Latn-US-u-ca-buddhist-x-foo"
+    assert max_of("zh-Zzzz-SG") == "zh-Hans-SG"
+}
+
+test "canonicalizes before adding likely subtags" {
+    assert max_of("iw") == "he-Hebr-IL"
+    assert max_of("zh-hakka") == "hak-Hans-CN"
+}
+
+test "has no likely subtags for some tags" {
+    assert max_of("x-private") == "<none>"
+    assert max_of("i-default") == "<none>"
+    assert max_of("zzz") == "<none>"
+}
+
+test "removes likely subtags" {
+    assert min_of("zh-Hant-TW") == "zh-TW"
+    assert min_of("zh-Hans-CN") == "zh"
+    assert min_of("en-Latn-US") == "en"
+    assert min_of("sr-Cyrl-RS") == "sr"
+    assert min_of("sr-Latn-RS") == "sr-Latn"
+    assert min_of("de-Latn-CH-1901") == "de-CH-1901"
+    assert min_of("und-TW") == "zh-TW"
+}

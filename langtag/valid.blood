@@ -1,0 +1,138 @@
+namespace langtag
+
+/// What `check` found wrong with one subtag.
+@derive(Copy, std.Eq, std.Show)
+pub enum IssueKind {
+    UnknownLanguage
+    UnknownExtlang
+    /// The extlang is registered for another language, such as `en-yue`.
+    ExtlangPrefix
+    UnknownScript
+    UnknownRegion
+    UnknownVariant
+    /// The extension singleton is not registered (only `t` and `u` are).
+    UnknownExtension
+    /// Advice only: the subtag or tag is deprecated in the registry.
+    Deprecated
+    /// Advice only: the variant is registered for other prefixes, such as `en-1901`.
+    VariantPrefix
+}
+
+/// One subtag `check` flagged.
+@derive(std.Eq, std.Show)
+pub struct Issue {
+    pub kind: IssueKind
+    pub subtag: str
+}
+
+/// A stable snake_case code for the issue.
+pub fn IssueKind.code(k: IssueKind) -> str {
+    match k {
+        .UnknownLanguage => "unknown_language",
+        .UnknownExtlang => "unknown_extlang",
+        .ExtlangPrefix => "extlang_prefix",
+        .UnknownScript => "unknown_script",
+        .UnknownRegion => "unknown_region",
+        .UnknownVariant => "unknown_variant",
+        .UnknownExtension => "unknown_extension",
+        .Deprecated => "deprecated",
+        .VariantPrefix => "variant_prefix",
+    }
+}
+
+/// True when the issue makes the tag invalid under RFC 5646 section 2.2.9;
+/// false for advice (deprecated subtags and variant prefixes).
+pub fn IssueKind.is_error(k: IssueKind) -> bool {
+    !(k is .Deprecated | .VariantPrefix)
+}
+
+/// Checks a parsed tag against the bundled IANA registry: every subtag must
+/// be registered (or in a private-use range), an extlang must follow its
+/// registered prefix, and extension singletons must be `t` or `u`. Also
+/// reports deprecated subtags and variants used without a registered prefix,
+/// which do not make a tag invalid.
+pub fn check(t: Tag) -> Vec<Issue> {
+    let out: Vec<Issue> = []
+    match t.kind {
+        .PrivateUse => return out,
+        .Grandfathered => {
+            if langtag.iana.find_legacy(t.grandfathered) is .Some(r) && r.deprecated {
+                out.push(Issue { kind: .Deprecated, subtag: t.grandfathered.clone() })
+            }
+            return out
+        },
+        .LangTag => {},
+    }
+    match langtag.iana.find_language(t.language) {
+        .Some(r) => if r.deprecated { out.push(Issue { kind: .Deprecated, subtag: t.language.clone() }) },
+        .None => out.push(Issue { kind: .UnknownLanguage, subtag: t.language.clone() }),
+    }
+    for i in 0..t.extlangs.len() {
+        let e = t.extlangs[i].clone()
+        match langtag.iana.find_extlang(e) {
+            .Some(r) => {
+                // RFC 5646 allows one extlang, directly after its prefix.
+                if i > 0 || !r.prefixes.contains(t.language) {
+                    out.push(Issue { kind: .ExtlangPrefix, subtag: e.clone() })
+                }
+            },
+            .None => out.push(Issue { kind: .UnknownExtlang, subtag: e.clone() }),
+        }
+    }
+    if !t.script.is_empty() {
+        match langtag.iana.find_script(t.script) {
+            .Some(r) => if r.deprecated { out.push(Issue { kind: .Deprecated, subtag: t.script.clone() }) },
+            .None => out.push(Issue { kind: .UnknownScript, subtag: t.script.clone() }),
+        }
+    }
+    if !t.r#region.is_empty() {
+        match langtag.iana.find_region(t.r#region) {
+            .Some(r) => if r.deprecated { out.push(Issue { kind: .Deprecated, subtag: t.r#region.clone() }) },
+            .None => out.push(Issue { kind: .UnknownRegion, subtag: t.r#region.clone() }),
+        }
+    }
+    let before: Vec<str> = [t.language.clone()]
+    for e in t.extlangs { before.push(e.clone()) }
+    if !t.script.is_empty() { before.push(std.text.ascii_lower_str(t.script).clone()) }
+    if !t.r#region.is_empty() { before.push(std.text.ascii_lower_str(t.r#region).clone()) }
+    for v in t.variants {
+        match langtag.iana.find_variant(v) {
+            .Some(r) => {
+                if r.deprecated { out.push(Issue { kind: .Deprecated, subtag: v.clone() }) }
+                if !r.prefixes.is_empty() && !any_prefix_matches(r.prefixes, before) {
+                    out.push(Issue { kind: .VariantPrefix, subtag: v.clone() })
+                }
+            },
+            .None => out.push(Issue { kind: .UnknownVariant, subtag: v.clone() }),
+        }
+        before.push(v.clone())
+    }
+    for e in t.extensions {
+        if e.singleton != "t" && e.singleton != "u" {
+            out.push(Issue { kind: .UnknownExtension, subtag: e.singleton.clone() })
+        }
+    }
+    out
+}
+
+/// True when the tag is valid: well-formed (any parsed tag is) and `check`
+/// finds no error.
+pub fn is_valid(t: Tag) -> bool {
+    for i in check(t) {
+        if i.kind.is_error() { return false }
+    }
+    true
+}
+
+/// True when every subtag of one of `prefixes` (such as "sl-rozaj") appears
+/// among the lowercase subtags before the variant.
+priv fn any_prefix_matches(prefixes: Vec<str>, before: Vec<str>) -> bool {
+    for p in prefixes {
+        let all = true
+        for s in std.text.ascii_lower_str(p).split("-") {
+            if !before.contains(s) { all = false }
+        }
+        if all { return true }
+    }
+    false
+}

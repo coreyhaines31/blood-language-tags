@@ -1,0 +1,59 @@
+namespace langtag
+
+/// Everything the library knows about a tag, as `describe` reports it.
+/// Names and likely subtags are for the canonical form; issues and validity
+/// are for the tag as given, so deprecated input such as `iw` is reported.
+@derive(std.Eq, std.Show)
+pub struct Info {
+    /// The tag as parsed (canonical case, no mappings).
+    pub tag: Tag
+    pub canonical: Canonical
+    /// Such as "Serbian (Latin, Serbia)".
+    pub display_name: str
+    pub language_name: Option<str>
+    pub script_name: Option<str>
+    pub region_name: Option<str>
+    /// One name per variant, in order; the code when the name is unknown.
+    pub variant_names: Vec<str>
+    /// The language's Suppress-Script from the IANA registry, or "".
+    pub suppress_script: str
+    pub maximized: Option<Tag>
+    pub minimized: Option<Tag>
+    pub issues: Vec<Issue>
+    pub valid: bool
+}
+
+/// Describes a parsed tag: canonical form, English names, likely subtags and
+/// registry issues.
+pub fn describe(t: Tag) -> Info {
+    let canonical = canonicalize(t)
+    let c = canonical.tag.clone()
+    let has_language = c.kind is .LangTag
+    let language_name: Option<str> = if has_language { language_name(c.language) } else { .None }
+    let script_name: Option<str> = if c.script.is_empty() { .None } else { script_name(c.script) }
+    let region_name: Option<str> = if c.r#region.is_empty() { .None } else { region_name(c.r#region) }
+    let variant_names: Vec<str> = []
+    for v in c.variants { variant_names.push(variant_name(v) ?? v.clone()) }
+    let suppress = if has_language { (langtag.iana.find_language(c.language).map { move r => r.suppress_script }) ?? "" } else { "" }
+    let issues = check(t)
+    let valid = is_valid(t)
+    Info {
+        tag: t.clone(),
+        display_name: display_name(c),
+        language_name,
+        script_name,
+        region_name,
+        variant_names,
+        suppress_script: suppress,
+        maximized: maximize(c),
+        minimized: minimize(c),
+        issues,
+        valid,
+        canonical,
+    }
+}
+
+/// Parses `input` and describes it.
+pub fn info(input: str) -> Info fails { BadTag } {
+    describe(parse(input)?)
+}
