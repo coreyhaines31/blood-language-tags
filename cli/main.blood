@@ -1,0 +1,6 @@
+namespace langtag_cli
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("langtag ${langtag.version()}\n") catch { _ => return 1 }
+    0
+}

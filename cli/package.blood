@@ -1,0 +1,9 @@
+Package {
+    name: "langtag_cli"
+    version: "0.1.0"
+    entry: "langtag_cli.main"
+    caps: [.Stdio, .Env]
+    deps: [
+        Dep { name: "langtag", source: .Path { path: "../langtag" }, caps: [] }
+    ]
+}
