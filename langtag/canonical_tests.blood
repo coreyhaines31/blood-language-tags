@@ -1,0 +1,94 @@
+namespace langtag
+
+priv fn canon(input: str) -> str {
+    canonical(input) ?? "<malformed>"
+}
+
+test "canonical case" {
+    assert canon("EN-latn-us") == "en-Latn-US"
+    assert canon("zh-hant-tw") == "zh-Hant-TW"
+    assert canon("SR-LATN-RS") == "sr-Latn-RS"
+    assert canon("es-419") == "es-419"
+    assert canon("DE-ch-1901") == "de-CH-1901"
+    assert canon("en-us-X-TWAIN") == "en-US-x-twain"
+    assert canon("X-Private") == "x-private"
+    assert canon("az-Latn-x-LATN") == "az-Latn-x-latn"
+}
+
+test "replaces deprecated language subtags" {
+    assert canon("iw") == "he"
+    assert canon("iw-IL") == "he-IL"
+    assert canon("in") == "id"
+    assert canon("ji") == "yi"
+    assert canon("jw") == "jv"
+    assert canon("mo") == "ro"
+    // no and sh have no Preferred-Value and stay.
+    assert canon("no") == "no"
+    assert canon("sh") == "sh"
+}
+
+test "replaces grandfathered tags" {
+    assert canon("zh-hakka") == "hak"
+    assert canon("zh-guoyu") == "cmn"
+    assert canon("zh-min-nan") == "nan"
+    assert canon("i-klingon") == "tlh"
+    assert canon("art-lojban") == "jbo"
+    assert canon("no-bok") == "nb"
+    assert canon("en-GB-oed") == "en-GB-oxendict"
+    assert canon("sgn-BE-FR") == "sfb"
+}
+
+test "keeps grandfathered tags without a preferred value" {
+    assert canon("i-default") == "i-default"
+    assert canon("zh-min") == "zh-min"
+    assert canon("I-ENOCHIAN") == "i-enochian"
+}
+
+test "replaces redundant tags and keeps what follows" {
+    assert canon("sgn-BR") == "bzs"
+    assert canon("zh-cmn-Hans") == "cmn-Hans"
+    assert canon("sgn-US-u-co-phonebk") == "ase-u-co-phonebk"
+    assert canon("sgn-US-x-mine") == "ase-x-mine"
+}
+
+test "replaces extlangs with their preferred language" {
+    assert canon("zh-yue") == "yue"
+    assert canon("zh-yue-HK") == "yue-HK"
+    assert canon("ar-aao") == "aao"
+    // An extlang under the wrong prefix is left alone.
+    assert canon("en-yue") == "en-yue"
+}
+
+test "replaces deprecated regions and variants" {
+    assert canon("my-BU") == "my-MM"
+    assert canon("de-DD") == "de-DE"
+    assert canon("pt-TP") == "pt-TL"
+    assert canon("fr-FX") == "fr-FR"
+    assert canon("sw-ZR") == "sw-CD"
+    assert canon("ja-Latn-heploc") == "ja-Latn-alalc97"
+}
+
+test "orders extensions by singleton" {
+    assert canon("en-u-ca-gregory-a-foo") == "en-a-foo-u-ca-gregory"
+    assert canon("en-z-zz-t-tt-b-bb-x-q-a") == "en-b-bb-t-tt-z-zz-x-q-a"
+    // Subtags inside an extension keep their order.
+    assert canon("de-u-nu-latn-co-phonebk") == "de-u-nu-latn-co-phonebk"
+}
+
+test "reports each change" {
+    let c = canonicalize(parse("iw-u-nu-hebr-a-b1")?)
+    assert c.tag.to_str() == "he-a-b1-u-nu-hebr"
+    assert c.changes == [
+        Change { kind: "language", from: "iw", to: "he" },
+        Change { kind: "extension_order", from: "u-a", to: "a-u" },
+    ]
+    let g = canonicalize(parse("zh-hakka")?)
+    assert g.changes == [Change { kind: "grandfathered", from: "zh-hakka", to: "hak" }]
+    let none = canonicalize(parse("en-US")?)
+    assert none.changes.is_empty()
+}
+
+test "canonical refuses malformed tags" {
+    assert canon("en--US") == "<malformed>"
+    assert canon("en_US") == "<malformed>"
+}
