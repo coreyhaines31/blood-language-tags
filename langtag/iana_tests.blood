@@ -1,0 +1,69 @@
+namespace langtag.iana
+
+/// The record, or a placeholder whose fields fail every assertion below.
+priv fn got(move r: Option<Record>) -> Record {
+    r ?? Record { kind: "missing", subtag: "missing", description: "missing", deprecated: false }
+}
+
+test "finds languages with their preferred values" {
+    let iw = got(find_language("IW"))
+    assert iw.description == "Hebrew"
+    assert iw.preferred == "he"
+    assert iw.deprecated
+    let en = got(find_language("en"))
+    assert en.description == "English"
+    assert en.suppress_script == "Latn"
+    assert !en.deprecated
+    let cmn = got(find_language("cmn"))
+    assert cmn.macrolanguage == "zh"
+    assert find_language("zzz").is_none()
+}
+
+test "finds the first and last rows of a table" {
+    assert find_language("aa").is_some()
+    assert find_language("zzj").is_some()
+    assert find_region("ZW").is_some()
+    assert find_region("001").is_some()
+}
+
+test "finds extlangs, scripts, regions and variants" {
+    let yue = got(find_extlang("yue"))
+    assert yue.preferred == "yue"
+    assert yue.prefixes == ["zh"]
+    let hant = got(find_script("hant"))
+    assert hant.subtag == "Hant"
+    assert hant.description == "Han (Traditional variant)"
+    let bu = got(find_region("bu"))
+    assert bu.preferred == "MM"
+    let v = got(find_variant("1901"))
+    assert v.prefixes == ["de"]
+    assert find_variant("rozaj").is_some()
+    assert find_script("Abcd").is_none()
+}
+
+test "recognizes private-use ranges" {
+    assert find_language("qaa").map({ move r => r.private_use }) == .Some(true)
+    assert find_language("qtz").map({ move r => r.private_use }) == .Some(true)
+    // qua (Quapaw) sorts after the qaa..qtz range and is a registered language.
+    assert find_language("qua").map({ move r => r.private_use }) == .Some(false)
+    assert find_script("Qaaa").map({ move r => r.private_use }) == .Some(true)
+    assert find_script("Qabx").map({ move r => r.private_use }) == .Some(true)
+    assert find_script("Qaby").is_none()
+    assert find_region("QM").map({ move r => r.private_use }) == .Some(true)
+    assert find_region("XZ").map({ move r => r.private_use }) == .Some(true)
+    assert find_region("ZZ").map({ move r => r.private_use }) == .Some(true)
+    assert find_region("QL").is_none()
+}
+
+test "finds grandfathered and redundant tags" {
+    let k = got(find_legacy("I-Klingon"))
+    assert k.kind == "grandfathered"
+    assert k.subtag == "i-klingon"
+    assert k.preferred == "tlh"
+    let h = got(find_legacy("zh-hakka"))
+    assert h.preferred == "hak"
+    let r = got(find_legacy("sgn-br"))
+    assert r.kind == "redundant"
+    assert r.preferred == "bzs"
+    assert find_legacy("en-US").is_none()
+}

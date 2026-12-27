@@ -1,0 +1,162 @@
+namespace langtag
+
+priv fn problem_of(input: str) -> Option<Problem> {
+    (try parse(input)).err().map { move e => e.problem }
+}
+
+test "parses language and region" {
+    let t = parse("en-US")?
+    assert t.kind == .LangTag
+    assert t.language == "en"
+    assert t.r#region == "US"
+    assert t.script == ""
+    assert t.to_str() == "en-US"
+}
+
+test "parses language and script" {
+    let t = parse("zh-Hant")?
+    assert t.language == "zh"
+    assert t.script == "Hant"
+    assert t.r#region == ""
+}
+
+test "parses language, script and region" {
+    let t = parse("zh-Hant-TW")?
+    assert t.language == "zh" && t.script == "Hant" && t.r#region == "TW"
+    let s = parse("sr-Latn-RS")?
+    assert s.language == "sr" && s.script == "Latn" && s.r#region == "RS"
+}
+
+test "parses a UN M.49 numeric region" {
+    let t = parse("es-419")?
+    assert t.language == "es"
+    assert t.r#region == "419"
+}
+
+test "parses a variant" {
+    let t = parse("de-CH-1901")?
+    assert t.r#region == "CH"
+    assert t.variants == ["1901"]
+    assert t.to_str() == "de-CH-1901"
+}
+
+test "parses private use after a language" {
+    let t = parse("en-US-x-twain")?
+    assert t.kind == .LangTag
+    assert t.r#region == "US"
+    assert t.private_use == ["twain"]
+    assert t.to_str() == "en-US-x-twain"
+}
+
+test "parses a private-use-only tag" {
+    let t = parse("x-private")?
+    assert t.kind == .PrivateUse
+    assert t.language == ""
+    assert t.private_use == ["private"]
+    assert t.to_str() == "x-private"
+}
+
+test "parses extlangs" {
+    let t = parse("zh-yue-HK")?
+    assert t.language == "zh"
+    assert t.extlangs == ["yue"]
+    assert t.r#region == "HK"
+}
+
+test "parses extensions in order of appearance" {
+    let t = parse("de-u-co-phonebk-a-foo-x-a-b")?
+    assert t.extensions.len() == 2
+    assert t.extensions[0].singleton == "u"
+    assert t.extensions[0].subtags == ["co", "phonebk"]
+    assert t.extensions[1].singleton == "a"
+    assert t.private_use == ["a", "b"]
+}
+
+test "parses every field at once" {
+    let t = parse("sl-Latn-IT-rozaj-biske-1994-t-en-u-ca-gregory-x-mine")?
+    assert t.language == "sl" && t.script == "Latn" && t.r#region == "IT"
+    assert t.variants == ["rozaj", "biske", "1994"]
+    assert t.extensions.len() == 2
+    assert t.private_use == ["mine"]
+}
+
+test "parses a long language subtag and a digit-led variant" {
+    let t = parse("abcdefgh-0abc")?
+    assert t.language == "abcdefgh"
+    assert t.variants == ["0abc"]
+}
+
+test "normalizes case while parsing" {
+    let t = parse("EN-latn-us")?
+    assert t.to_str() == "en-Latn-US"
+    assert parse("SR-cYRL-rs-X-PRIV")?.to_str() == "sr-Cyrl-RS-x-priv"
+    assert parse("DE-U-CO-PHONEBK")?.to_str() == "de-u-co-phonebk"
+}
+
+test "parses irregular grandfathered tags whole" {
+    let t = parse("I-KLINGON")?
+    assert t.kind == .Grandfathered
+    assert t.grandfathered == "i-klingon"
+    assert t.to_str() == "i-klingon"
+    let g = parse("en-gb-oed")?
+    assert g.kind == .Grandfathered
+    assert g.to_str() == "en-GB-oed"
+    assert parse("sgn-be-fr")?.to_str() == "sgn-BE-FR"
+}
+
+test "parses regular grandfathered tags with their subtags" {
+    let t = parse("zh-hakka")?
+    assert t.kind == .Grandfathered
+    assert t.language == "zh"
+    assert t.variants == ["hakka"]
+}
+
+test "refuses malformed tags" {
+    assert problem_of("") == .Some(.Empty)
+    assert problem_of("en--US") == .Some(.EmptySubtag)
+    assert problem_of("-en") == .Some(.EmptySubtag)
+    assert problem_of("en-") == .Some(.EmptySubtag)
+    assert problem_of("a") == .Some(.BadLanguage)
+    assert problem_of("1234") == .Some(.BadLanguage)
+    assert problem_of("a-DE") == .Some(.BadLanguage)
+    assert problem_of("en_US") == .Some(.BadCharacter)
+    assert problem_of("en US") == .Some(.BadCharacter)
+    assert problem_of("en-ÜS") == .Some(.BadCharacter)
+    assert problem_of("abcdefghi") == .Some(.SubtagTooLong)
+    assert problem_of("en-US-abcdefghi") == .Some(.SubtagTooLong)
+    assert problem_of("en-a") == .Some(.EmptyExtension)
+    assert problem_of("en-a-x-foo") == .Some(.EmptyExtension)
+    assert problem_of("en-a-b") == .Some(.EmptyExtension)
+    assert problem_of("en-x") == .Some(.EmptyPrivateUse)
+    assert problem_of("x") == .Some(.EmptyPrivateUse)
+    assert problem_of("de-1901-1901") == .Some(.DuplicateVariant)
+    assert problem_of("en-u-ca-gregory-u-nu-latn") == .Some(.DuplicateSingleton)
+    assert problem_of("en-US-Latn") == .Some(.UnexpectedSubtag)
+    assert problem_of("en-US-US") == .Some(.UnexpectedSubtag)
+    assert problem_of("en-abcd-abcd") == .Some(.UnexpectedSubtag)
+    assert problem_of("zh-yue-cmn-wuu-gan") == .Some(.UnexpectedSubtag)
+    assert problem_of("abcd-efg") == .Some(.UnexpectedSubtag)
+}
+
+test "refuses a tag that is too long" {
+    let s: str = "en-u"
+    for _ in 0..70 { s.push("-abc") }
+    assert s.len() > MAX_TAG_LEN
+    assert problem_of(s) == .Some(.TooLong)
+}
+
+test "reports where the problem is" {
+    let e = (try parse("en-US-Latn")).err() ?? BadTag { problem: .Empty, subtag: "", index: 0 }
+    assert e.subtag == "latn"
+    assert e.index == 6
+    assert e.problem.code() == "unexpected_subtag"
+    assert e.message() == "subtag 'latn' at offset 6 is out of place"
+    let u = (try parse("en_US")).err() ?? BadTag { problem: .Empty, subtag: "", index: 0 }
+    assert u.index == 2
+    assert u.message() == "'_' at offset 2 is not allowed; separate subtags with '-'"
+}
+
+test "is_well_formed answers without failing" {
+    assert is_well_formed("zh-Hant-TW")
+    assert !is_well_formed("en--US")
+}
